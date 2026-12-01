@@ -1,297 +1,295 @@
-#' Cross-Predictions using Stacking.
+#' Cross-Fitted Predictions Using Stacking
 #'
 #' @family utilities
 #'
-#' @description Cross-predictions using stacking.
+#' @description Cross-fitted predictions using stacking.
+#'
+#' @details \code{crosspred} implements cross-fitting combined with
+#'     stacking to estimate \eqn{f_0(X) = \arg\min_f E[L(y, f(X))]}
+#'     (\eqn{f_0(X) = E[y \mid X]} under default squared-error loss, a
+#'     component of the nuisance vector \eqn{\eta_0} in
+#'     \code{\link{ddml-intro}}) from data
+#'     \eqn{\{(y_i, X_i)\}_{i=1}^{n}} under loss \eqn{L} (\code{loss}).
+#'
+#' Let \eqn{\{I_k\}_{k=1}^{K}} be a \eqn{K}-fold partition of
+#'     \eqn{\{1, \ldots, n\}} (\code{sample_folds}), with training
+#'     complement \eqn{I_k^c = \{1, \ldots, n\} \setminus I_k}. Given
+#'     \eqn{M} base learners (\code{length(learners)}) producing
+#'     \eqn{d}-dimensional predictions (\eqn{d = 1} for scalar
+#'     outcomes), the procedure operates on each cross-fitting fold
+#'     \eqn{k} in three steps:
+#'
+#' \strong{Step 1 (Stacking weights).}
+#'     Partition \eqn{I_k^c} into \eqn{K_{\mathrm{cv}}} inner folds
+#'     \eqn{\{I_{k,v}\}_{v=1}^{K_{\mathrm{cv}}}} (\code{cv_folds}) and
+#'     run \code{\link{crossval}} on \eqn{I_k^c} to obtain inner
+#'     out-of-fold predictions \eqn{\hat{f}_{j,-(k,v)}(X_i)} for
+#'     \eqn{i \in I_{k,v}}. Solve for fold-specific stacking weights
+#'     \eqn{\hat{w}_k = (\hat{w}_{1,k}, \ldots, \hat{w}_{M,k})^\top}
+#'     minimizing \eqn{\vert I_k^c\vert^{-1} \sum_{v=1}^{K_{\mathrm{cv}}}
+#'     \sum_{i \in I_{k,v}} L(y_i, \sum_{j=1}^{M} w_j
+#'     \hat{f}_{j,-(k,v)}(X_i))} subject to the constraint selected by
+#'     \code{ensemble_type} (see \code{\link{ensemble_weights}}; under
+#'     default squared-error loss, this minimizes inner cross-validated
+#'     mean squared prediction error, MSPE).
+#'
+#' \strong{Step 2 (Fit).}
+#'     Fit each base learner \eqn{j \in \{1, \ldots, M\}} on the full
+#'     training set \eqn{I_k^c}, yielding \eqn{\hat{f}_{j,-k}(\cdot)}.
+#'
+#' \strong{Step 3 (Predict).}
+#'     For each \eqn{i \in I_k}, form the cross-fitted ensemble
+#'     prediction
+#'
+#' \deqn{\hat{\eta}_{-k}(X_i) = \sum_{j=1}^{M}
+#'   \hat{w}_{j,k}\,\hat{f}_{j,-k}(X_i).}
+#'
+#' When \eqn{E \ge 1} ensemble specifications are requested (via
+#'     \code{ensemble_type} and optional \code{custom_ensemble_weights}),
+#'     Steps 1 and 3 are evaluated for each specification, assembling an
+#'     \eqn{n \times E} matrix (or \eqn{n \times d \times E} 3D array
+#'     when \eqn{d > 1}). Both \eqn{\hat{w}_k} and \eqn{\hat{f}_{j,-k}}
+#'     depend only on \eqn{I_k^c}, excluding observation \eqn{i}.
+#'
+#' When a single learner is used (\eqn{M = 1}), no stacking or inner
+#'     cross-validation is performed: the learner is fitted on
+#'     \eqn{I_k^c} and evaluated on \eqn{I_k}.
 #'
 #' @inheritParams crossval
-#' @param learners May take one of two forms, depending on whether a single
-#'     learner or stacking with multiple learners is used for estimation of the
-#'     predictor.
-#'     If a single learner is used, \code{learners} is a list with two named
-#'     elements:
-#'     \itemize{
-#'         \item{\code{what} The base learner function. The function must be
-#'             such that it predicts a named input \code{y} using a named input
-#'             \code{X}.}
-#'         \item{\code{args} Optional arguments to be passed to \code{what}.}
-#'     }
-#'     If stacking with multiple learners is used, \code{learners} is a list of
-#'     lists, each containing four named elements:
-#'     \itemize{
-#'         \item{\code{fun} The base learner function. The function must be
-#'             such that it predicts a named input \code{y} using a named input
-#'             \code{X}.}
-#'         \item{\code{args} Optional arguments to be passed to \code{fun}.}
-#'         \item{\code{assign_X} An optional vector of column indices
-#'             corresponding to predictive variables in \code{X} that are passed to
-#'             the base learner.}
-#'         \item{\code{assign_Z} An optional vector of column indices
-#'             corresponding to predictive in \code{Z} that are passed to the
-#'             base learner.}
-#'     }
-#'     Omission of the \code{args} element results in default arguments being
-#'     used in \code{fun}. Omission of \code{assign_X} (and/or \code{assign_Z})
-#'     results in inclusion of all variables in \code{X} (and/or \code{Z}).
-#' @param sample_folds Number of cross-fitting folds.
-#' @param ensemble_type Ensemble method to combine base learners into final
-#'     estimate of the conditional expectation functions. Possible values are:
-#'     \itemize{
-#'         \item{\code{"nnls"} Non-negative least squares.}
-#'         \item{\code{"nnls1"} Non-negative least squares with the constraint
-#'             that all weights sum to one.}
-#'         \item{\code{"singlebest"} Select base learner with minimum MSPE.}
-#'         \item{\code{"ols"} Ordinary least squares.}
-#'         \item{\code{"average"} Simple average over base learners.}
-#'     }
-#'     Multiple ensemble types may be passed as a vector of strings.
-#' @param cv_folds Number of folds used for cross-validation in ensemble
-#'     construction.
-#' @param custom_ensemble_weights A numerical matrix with user-specified
-#'     ensemble weights. Each column corresponds to a custom ensemble
-#'     specification, each row corresponds to a base learner in \code{learners}
-#'     (in chronological order). Optional column names are used to name the
-#'     estimation results corresponding the custom ensemble specification.
-#' @param compute_insample_predictions Indicator equal to 1 if in-sample
-#'     predictions should also be computed.
-#' @param compute_predictions_bylearner Indicator equal to 1 if in-sample
-#'     predictions should also be computed for each learner (rather than the
-#'     entire ensemble).
+#' @inheritParams ddml_plm
 #' @param subsamples List of vectors with sample indices for cross-fitting.
-#' @param cv_subsamples_list List of lists, each corresponding to a subsample
+#' @param cv_subsamples List of lists, each corresponding to a subsample
 #'     containing vectors with subsample indices for cross-validation.
+#' @param cv_subsamples_list Deprecated; use \code{cv_subsamples} instead.
 #' @param auxiliary_X An optional list of matrices of length
 #'     \code{sample_folds}, each containing additional observations to calculate
 #'     predictions for.
+#' @param loss A \code{\link{stack_loss}} object specifying the stacking loss.
+#'     Default is \code{\link{stack_loss_mse}()}.
 #'
 #' @return \code{crosspred} returns a list containing the following components:
 #'     \describe{
-#'         \item{\code{oos_fitted}}{A matrix of out-of-sample predictions,
-#'             each column corresponding to an ensemble type (in chronological
-#'             order).}
-#'         \item{\code{weights}}{An array, providing the weight
-#'             assigned to each base learner (in chronological order) by the
-#'             ensemble procedures.}
-#'         \item{\code{is_fitted}}{When \code{compute_insample_predictions = T}.
-#'             a list of matrices with in-sample predictions by sample fold.}
+#'         \item{\code{cf_fitted}}{An \eqn{n \times E} matrix (or
+#'             \eqn{n \times d \times E} 3D array when predictions have
+#'             dimension \eqn{d > 1}) of out-of-sample predictions across
+#'             the \eqn{E} ensemble specifications.}
+#'         \item{\code{weights}}{An \eqn{M \times E \times K} array giving
+#'             the weight assigned to each of the \eqn{M} base learners
+#'             by each ensemble specification across the \eqn{K}
+#'             cross-fitting folds.}
+#'         \item{\code{mspe}}{A numeric vector of out-of-sample mean
+#'             losses (mean squared prediction errors under default
+#'             \code{loss}) for each base learner, plus each ensemble
+#'             when \eqn{M > 1}.}
+#'         \item{\code{r2}}{A numeric vector of out-of-sample \eqn{R^2}
+#'             values for each base learner and ensemble (see
+#'             \code{\link{crossval}} for the definition; \code{NA} when
+#'             \code{loss} takes negative values).}
+#'         \item{\code{cv_fitted_byfold}}{A list (length \eqn{K}) of inner
+#'             cross-validation prediction matrices or 3D arrays used for
+#'             ensemble weight estimation (\code{NULL} entries when
+#'             \eqn{M = 1}).}
+#'         \item{\code{cv_resid_byfold}}{A list (length \eqn{K}) of inner
+#'             cross-validation residual matrices used for ensemble weight
+#'             estimation (\code{NULL} entries when \eqn{M = 1},
+#'             \eqn{d > 1}, or under a general non-MSE \code{loss}).}
 #'         \item{\code{auxiliary_fitted}}{When \code{auxiliary_X} is not
-#'             \code{NULL}, a list of matrices with additional predictions.}
-#'         \item{\code{oos_fitted_bylearner}}{When
-#'             \code{compute_predictions_bylearner = T}, a matrix of
-#'             out-of-sample predictions, each column corresponding to a base
-#'             learner (in chronological order).}
-#'         \item{\code{is_fitted_bylearner}}{When
-#'             \code{compute_insample_predictions = T} and
-#'             \code{compute_predictions_bylearner = T}, a list of matrices with
-#'             in-sample predictions by sample fold.}
-#'         \item{\code{auxiliary_fitted_bylearner}}{When \code{auxiliary_X} is
-#'             not \code{NULL} and \code{compute_predictions_bylearner = T}, a
-#'             list of matrices with additional predictions for each learner.}
+#'             \code{NULL}, a list of matrices (or 3D arrays when
+#'             \eqn{d > 1}) with additional ensemble predictions.}
+#'         \item{\code{cf_fitted_bylearner}}{An \eqn{n \times M} matrix
+#'             (or \eqn{n \times d \times M} 3D array) of out-of-sample
+#'             predictions for each base learner.}
+#'         \item{\code{cf_loss_bylearner}}{An \eqn{n \times M} matrix of
+#'             per-observation out-of-sample losses for each base
+#'             learner.}
+#'         \item{\code{cf_resid_bylearner}}{An \eqn{n \times M} matrix of
+#'             out-of-sample residuals (\code{y - cf_fitted_bylearner}),
+#'             or \code{NULL} when \eqn{d > 1}.}
+#'         \item{\code{auxiliary_fitted_bylearner}}{When \code{auxiliary_X}
+#'             is not \code{NULL}, a list of matrices (or 3D arrays when
+#'             \eqn{d > 1}) with additional predictions for each base
+#'             learner.}
 #'     }
 #' @export
 #'
 #' @references
-#' Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2024). "Model Averaging and 
-#'    Double Machine Learning." Journal of Applied Econometrics, 40(3): 249-269.
+#' Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2025). "Model averaging and
+#'    double machine learning." Journal of Applied Econometrics, 40(3): 249-269.
 #'
 #' Wolpert D H (1992). "Stacked generalization." Neural Networks, 5(2), 241-259.
 #'
 #' @examples
 #' # Construct variables from the included Angrist & Evans (1998) data
-#' y = AE98[, "worked"]
-#' X = AE98[, c("morekids", "age","agefst","black","hisp","othrace","educ")]
+#' y <- AE98[, "worked"]
+#' X <- AE98[, c("morekids", "age","agefst","black","hisp","othrace","educ")]
 #'
 #' # Compute cross-predictions using stacking with base learners ols and lasso.
-#' #     Two stacking approaches are simultaneously computed: Equally
-#' #     weighted (ensemble_type = "average") and MSPE-minimizing with weights
-#' #     in the unit simplex (ensemble_type = "nnls1"). Predictions for each
-#' #     learner are also calculated.
+#' #     Three stacking approaches are simultaneously computed: equal weights
+#' #     ("average"), simplex-constrained ("nnls1"), and single-best
+#' #     ("singlebest"). Predictions for each learner are also calculated.
 #' crosspred_res <- crosspred(y, X,
-#'                            learners = list(list(fun = ols),
-#'                                            list(fun = mdl_glmnet)),
+#'                            learners = list(list(what = ols),
+#'                                            list(what = mdl_glmnet)),
 #'                            ensemble_type = c("average",
 #'                                              "nnls1",
 #'                                              "singlebest"),
-#'                            compute_predictions_bylearner = TRUE,
 #'                            sample_folds = 2,
 #'                            cv_folds = 2,
 #'                            silent = TRUE)
-#' dim(crosspred_res$oos_fitted) # = length(y) by length(ensemble_type)
-#' dim(crosspred_res$oos_fitted_bylearner) # = length(y) by length(learners)
-crosspred <- function(y, X, Z = NULL,
+#' dim(crosspred_res$cf_fitted) # = length(y) by length(ensemble_type)
+#' dim(crosspred_res$cf_fitted_bylearner) # = length(y) by length(learners)
+crosspred <- function(y, X,
                       learners,
-                      sample_folds = 2,
+                      sample_folds = 10,
                       ensemble_type = "average",
-                      cv_folds = 5,
+                      cv_folds = 10,
                       custom_ensemble_weights = NULL,
-                      compute_insample_predictions = FALSE,
-                      compute_predictions_bylearner = FALSE,
+                      cluster_variable = seq_len(NROW(y)),
                       subsamples = NULL,
+                      cv_subsamples = NULL,
                       cv_subsamples_list = NULL,
                       silent = FALSE,
-                      progress = NULL,
-                      auxiliary_X = NULL) {
-  # Data parameters
+                      auxiliary_X = NULL,
+                      parallel = NULL,
+                      loss = stack_loss_mse()) {
+  if (!is.null(cv_subsamples_list)) {
+    if (!is.null(cv_subsamples))
+      stop("Specify cv_subsamples or cv_subsamples_list, not both.",
+           call. = FALSE)
+    message("Note: cv_subsamples_list has been renamed to cv_subsamples.")
+    cv_subsamples <- cv_subsamples_list
+  }#IF
+
   nobs <- nrow(X)
-  nlearners <- length(learners)
-  calc_ensemble <- !("what" %in% names(learners))
-  ncustom <- ncol(custom_ensemble_weights)
-  ncustom <- ifelse(is.null(ncustom), 0, ncustom)
+  nlearners <- if (is_single_learner(learners)) 1L
+    else length(learners)
+  ncustom <- n_custom(custom_ensemble_weights)
   nensb <- length(ensemble_type) + ncustom
-  # Create sample fold tuple
-  if (is.null(subsamples)) {
-    subsamples <- generate_subsamples(nobs, sample_folds)
-  }#IF
+
+  indxs <- get_sample_splits(cluster_variable = cluster_variable,
+                             sample_folds = sample_folds,
+                             cv_folds = if (nlearners > 1L) cv_folds,
+                             subsamples = subsamples,
+                             cv_subsamples = cv_subsamples)
+  subsamples <- indxs$subsamples
+  cv_subsamples <- indxs$cv_subsamples
   sample_folds <- length(subsamples)
+  cv_folds <- if (!is.null(cv_subsamples))
+    length(cv_subsamples[[1]]) else 0L
+  if (cv_folds == 0L)
+    cv_subsamples <- rep(list(NULL), sample_folds)
 
-  # Create cv-subsamples tuple
-  if (is.null(cv_subsamples_list)) {
-    cv_subsamples_list <- rep(list(NULL), sample_folds)
-    for (k in 1:sample_folds) {
-      nobs_k <- nobs - length(subsamples[[k]])
-      cv_subsamples_list[[k]] <- generate_subsamples(nobs_k, cv_folds)
-    }# FOR
-  }#IF
-  cv_folds <- length(cv_subsamples_list[[1]])
+  fold_fun <- function(k) {
+    crosspred_compute_fold(
+      k = k, y = y, X = X,
+      learners = learners,
+      subsamples = subsamples,
+      cv_subsamples_k = cv_subsamples[[k]],
+      ensemble_type = ensemble_type,
+      cv_folds = cv_folds,
+      custom_ensemble_weights = custom_ensemble_weights,
+      auxiliary_X = auxiliary_X,
+      loss = loss)
+  }#FOLD_FUN
 
-  # Initialize output matrices
-  oos_fitted <- matrix(0, nobs, nensb^(calc_ensemble))
-  oos_fitted_bylearner <- matrix(0, nobs, nlearners)
-  is_fitted <- rep(list(NULL), sample_folds)
-  is_fitted_bylearner <- rep(list(NULL), sample_folds)
-  auxiliary_fitted <- rep(list(NULL), sample_folds)
+  fold_results <- with_parallel(sample_folds, fold_fun,
+                                parallel, silent)
+
+  first_rows <- fold_results[[1]]$cf_fitted_bylearner_rows
+  is_3d <- length(dim(first_rows)) == 3L
+  cf_fitted_bylearner <- if (is_3d) {
+    array(0, dim = c(nobs, dim(first_rows)[2], nlearners))
+  } else {
+    matrix(0, nobs, nlearners)
+  }#IFELSE
   auxiliary_fitted_bylearner <- rep(list(NULL), sample_folds)
-  mspe <- matrix(0, nlearners^(calc_ensemble), sample_folds)
-  colnames(mspe) <- paste("sample fold ", 1:sample_folds)
   weights <- array(0, dim = c(nlearners, nensb, sample_folds))
-  # Loop over training samples
-  for (k in 1:sample_folds) {
-    # Compute fit on training data. Check whether a single model or an ensemble
-    #     should be computed. Check whether the user-supplied response is
-    #     training-sample specific.
-    if (!calc_ensemble) {
-      # When a single model should be fitted, call the constructor function.
-      #     Begin with assigning features and response to model arguments.
-      #     Note: this is effectively copying the data -- improvement needed.
-      learners$args$X <- cbind(X[-subsamples[[k]], ],
-                               Z[-subsamples[[k]], ])
-      if ("list" %in% class(y)) {
-        learners$args$y <- y[[k]]
-      } else {
-        learners$args$y <- y[-subsamples[[k]]]
-      }#IFELSE
-      # Compute learner
-      mdl_fit <- do.call(do.call, learners)
-      # Compute out-of-sample predictions
-      oos_fitted[subsamples[[k]], ] <-
-        as.numeric(stats::predict(mdl_fit, cbind(X[subsamples[[k]], ],
-                                          Z[subsamples[[k]], ])))
-      # Print progress
-      if (!silent) {
-        cat(paste0("\r", progress, " sample fold ", k, "/", sample_folds))
-      }#IF
+  cv_resid_byfold <- rep(list(NULL), sample_folds)
+  cv_fitted_byfold <- rep(list(NULL), sample_folds)
 
-    } else if (calc_ensemble) {
-      # When multiple learners are passed, fit an ensemble on the training data.
-      if ("list" %in% class(y)) {
-        y_ <- y[[k]]
-      } else {
-        y_ <- y[-subsamples[[k]]]
-      }#IFELSE
-
-      # Compile progress-preamble
-      if (!silent) {
-        progress_k = paste0(progress,
-                            "sample fold ", k,
-                            "/", sample_folds)
-        # Print immediately if no cv is needed
-        cv_stacking <- c("stacking", "stacking_nn",
-                         "stacking_01", "stacking_best")
-        if (!any(cv_stacking %in% ensemble_type)) cat(paste0("\r", progress_k))
-      }#IF
-
-      # Compute ensemble
-      mdl_fit <- ensemble(y_, X[-subsamples[[k]], , drop = F],
-                          Z[-subsamples[[k]], , drop = F],
-                          ensemble_type, learners,
-                          cv_folds, cv_subsamples_list[[k]],
-                          custom_weights = custom_ensemble_weights,
-                          silent = silent,
-                          progress = paste0(progress_k, ", "))
-      # Compute out-of-sample predictions
-      oos_fitted[subsamples[[k]], ] <-
-        as.numeric(predict.ensemble(mdl_fit,
-                           newdata = X[subsamples[[k]], ,
-                                    drop = F],
-                           newZ = Z[subsamples[[k]], ,
-                                    drop = F]))
-
-      # Record ensemble weights
-      weights[, , k] <- mdl_fit$weights
-      # Record model MSPEs when weights were computed via cross validation
-      if (!is.null(mdl_fit$cv_res)) {
-        mspe[,k] <- mdl_fit$cv_res$mspe
-      }#IF
-    }#IFELSE
-    # Assign names to weights
-    dimnames(weights) <- list(NULL, colnames(mdl_fit$weights),
-                              paste("sample fold ", 1:sample_folds))
-    # Compute in-sample predictions (optional)
-    if (compute_insample_predictions) {
-      if (!calc_ensemble) {
-        is_fitted[[k]] <- stats::predict(mdl_fit, cbind(X[-subsamples[[k]], ],
-                                                 Z[-subsamples[[k]], ]))
-      } else if (calc_ensemble) {
-        is_fitted[[k]] <- predict.ensemble(mdl_fit,
-                                  newdata = X[-subsamples[[k]], ,drop = F],
-                                  newZ = Z[-subsamples[[k]], , drop = F])
-      }#IFELSE
+  for (res in fold_results) {
+    k <- res$k
+    if (!is.null(res$weights_k)) weights[, , k] <- res$weights_k
+    if (!is.null(res$cv_resid_byfold_k)) {
+      cv_resid_byfold[[k]] <- res$cv_resid_byfold_k
     }#IF
-    # Compute auxilliary predictions (optional)
-    if (!is.null(auxiliary_X)) {
-      auxiliary_fitted[[k]] <- stats::predict(mdl_fit,
-                                               auxiliary_X[[k]])
-    }#if
-    # Compute out-of-sample predictions for each learner (optional)
-    if (compute_predictions_bylearner) {
-      # Adjust ensemble weights
-      mdl_fit$weights <- diag(1, nlearners)
-      oos_fitted_bylearner[subsamples[[k]], ] <-
-        as.numeric(predict.ensemble(mdl_fit,
-                                    newdata = X[subsamples[[k]], , drop = F],
-                                    newZ = Z[subsamples[[k]], , drop = F]))
-      # Compute in-sample predictions (optional)
-      if (compute_insample_predictions) {
-        is_fitted_bylearner[[k]] <-
-          predict.ensemble(mdl_fit, newdata = X[-subsamples[[k]], ,drop = F],
-                           newZ = Z[-subsamples[[k]], , drop = F])
-      }#IF
-      # Compute auxilliary predictions by learner (optional)
-      if (!is.null(auxiliary_X)) {
-        auxiliary_fitted_bylearner[[k]] <- stats::predict(mdl_fit,
-                                                           auxiliary_X[[k]])
-      }#if
+    if (!is.null(res$cv_fitted_byfold_k)) {
+      cv_fitted_byfold[[k]] <- res$cv_fitted_byfold_k
+    }#IF
+    if (is_3d) {
+      cf_fitted_bylearner[res$test_indices, , ] <-
+        res$cf_fitted_bylearner_rows
+    } else {
+      cf_fitted_bylearner[res$test_indices, ] <-
+        res$cf_fitted_bylearner_rows
+    }#IFELSE
+    if (!is.null(res$auxiliary_fitted_bylearner_k)) {
+      auxiliary_fitted_bylearner[[k]] <- res$auxiliary_fitted_bylearner_k
     }#IF
   }#FOR
-  # When multiple ensembles are computed, need to reorganize is_fitted
-  if (compute_insample_predictions & calc_ensemble & nensb > 1) {
-    # Loop over each ensemble type to creat list of is_fitted's
-    new_is_fitted <- rep(list(rep(list(1), sample_folds)), nensb)
-    for (i in 1:nensb) {
-      for (k in 1:sample_folds) {
-        new_is_fitted[[i]][[k]] <- is_fitted[[k]][, i, drop = F]
-      }#FOR
-    }#FOR
-    is_fitted <- new_is_fitted
-  }#IF
-  # Organize and return output
-  if (!calc_ensemble) weights <- mspe <- NULL
-  output <- list(oos_fitted = oos_fitted,
-                 weights = weights, mspe = mspe,
-                 is_fitted = is_fitted,
-                 auxiliary_fitted = auxiliary_fitted,
-                 oos_fitted_bylearner = oos_fitted_bylearner,
-                 is_fitted_bylearner = is_fitted_bylearner,
-                 auxiliary_fitted_bylearner = auxiliary_fitted_bylearner)
-  return(output)
+
+  wnames <- fold_results[[1]]$weight_colnames
+  dimnames(weights) <- list(
+    NULL, wnames,
+    paste("sample fold ", seq_len(sample_folds)))
+
+  stack_predictions(
+    y = y,
+    cf_fitted_bylearner = cf_fitted_bylearner,
+    ensemble_type = ensemble_type,
+    loss = loss,
+    shortstack = FALSE,
+    subsamples = subsamples,
+    cv_fitted_byfold = cv_fitted_byfold,
+    cv_resid_byfold = cv_resid_byfold,
+    auxiliary_bylearner = auxiliary_fitted_bylearner,
+    custom_ensemble_weights = custom_ensemble_weights,
+    weights = weights)
 }#CROSSPRED
+
+crosspred_compute_fold <- function(
+    k, y, X, learners, subsamples, cv_subsamples_k,
+    ensemble_type, cv_folds, custom_ensemble_weights,
+    auxiliary_X,
+    loss = stack_loss_mse()) {
+
+  test_idx <- subsamples[[k]]
+  train_idx <- -test_idx
+
+  mdl_fit <- ensemble(subset_y(y, train_idx),
+                      X[train_idx, , drop = FALSE],
+                      ensemble_type, learners,
+                      cv_folds, cv_subsamples_k,
+                      custom_weights = custom_ensemble_weights,
+                      silent = TRUE,
+                      loss = loss)
+
+  weights_k <- mdl_fit$weights
+  cv_resid_byfold_k <- if (!is.null(mdl_fit$cv_results)) {
+    mdl_fit$cv_results$cv_resid
+  }#IF
+  cv_fitted_byfold_k <- if (!is.null(mdl_fit$cv_results)) {
+    mdl_fit$cv_results$cv_fitted
+  }#IF
+  weight_colnames <- colnames(mdl_fit$weights)
+
+  cf_fitted_bylearner_rows <- stats::predict(
+    mdl_fit, newdata = X[test_idx, , drop = FALSE],
+    type = "bylearner")
+  auxiliary_fitted_bylearner_k <- NULL
+  if (!is.null(auxiliary_X)) {
+    auxiliary_fitted_bylearner_k <- stats::predict(
+      mdl_fit, auxiliary_X[[k]], type = "bylearner")
+  }#IF
+
+  list(
+    k = k,
+    test_indices = test_idx,
+    weights_k = weights_k,
+    cv_resid_byfold_k = cv_resid_byfold_k,
+    cv_fitted_byfold_k = cv_fitted_byfold_k,
+    weight_colnames = weight_colnames,
+    cf_fitted_bylearner_rows = cf_fitted_bylearner_rows,
+    auxiliary_fitted_bylearner_k = auxiliary_fitted_bylearner_k
+  )
+}#CROSSPRED_COMPUTE_FOLD

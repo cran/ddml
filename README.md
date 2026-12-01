@@ -7,28 +7,26 @@
 
 [![R-CMD-check](https://github.com/thomaswiemann/ddml/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/thomaswiemann/ddml/actions/workflows/R-CMD-check.yaml)
 [![codecov](https://codecov.io/gh/thomaswiemann/ddml/branch/master/graph/badge.svg?token=PHB9W2TJ6S)](https://app.codecov.io/gh/thomaswiemann/ddml)
-[![CodeFactor](https://www.codefactor.io/repository/github/thomaswiemann/ddml/badge)](https://www.codefactor.io/repository/github/thomaswiemann/ddml)
 [![CRAN
-Version](https://www.r-pkg.org/badges/version/ddml)](https://cran.r-project.org/package=ddml)
-[![cranlogs](https://cranlogs.r-pkg.org/badges/ddml)](https://cran.r-project.org/package=ddml)
+Version](https://www.r-pkg.org/badges/version/ddml)](https://CRAN.R-project.org/package=ddml)
+[![cranlogs](https://cranlogs.r-pkg.org/badges/ddml)](https://CRAN.R-project.org/package=ddml)
 <!-- badges: end -->
 
 `ddml` is an implementation of double/debiased machine learning
-estimators as proposed by Chernozhukov et al. (2018). The key feature of
-`ddml` is the straightforward estimation of nuisance parameters using
-(short-)stacking (Wolpert, 1992), which allows for multiple machine
-learners to increase robustness to the underlying data generating
-process. See also [Ahrens et
-al. (2024b)](https://arxiv.org/abs/2401.01645) for a detailed
-illustration of the practical benefits of combining DDML with
-(short-)stacking.
+estimators (see, e.g., Chernozhukov et al. (2018), Ahrens et al.
+(2026)). The key feature of `ddml` is the straightforward estimation of
+nuisance parameters using (short-)stacking (Wolpert, 1992), which allows
+for multiple machine learners to increase robustness to the underlying
+data generating process. See also [Ahrens et al.
+(2025)](https://doi.org/10.1002/jae.3103) for a detailed illustration of
+the practical benefits of combining DDML with (short-)stacking.
 
 `ddml` is the sister R package to our
 [Stata](https://github.com/aahrens1/ddml/) package, mirroring its key
 features while also leveraging R to simplify estimation with
 user-provided machine learners and/or sparse matrices. See also [Ahrens
-et al. (2024a)](https://arxiv.org/abs/2301.09397) with additional
-discussion of the supported causal models and benefits of
+et al. (2024)](https://doi.org/10.1177/1536867X241233641) with
+additional discussion of the supported estimands and benefits of
 (short)-stacking.
 
 ## Installation
@@ -62,10 +60,10 @@ library(ddml)
 set.seed(75523)
 
 # Construct variables from the included Angrist & Evans (1998) data
-y = AE98[, "worked"]
-D = AE98[, "morekids"]
-Z = AE98[, "samesex"]
-X = AE98[, c("age","agefst","black","hisp","othrace","educ")]
+y <- AE98[, "worked"]
+D <- AE98[, "morekids"]
+Z <- AE98[, "samesex"]
+X <- AE98[, c("age","agefst","black","hisp","othrace","educ")]
 ```
 
 `ddml_late` estimates the local average treatment effect (LATE) using
@@ -82,37 +80,48 @@ learners:
 
 ``` r
 # Estimate the local average treatment effect using short-stacking with base
-#     learners ols, rlasso, and xgboost.
+#     learners ols, lasso, and xgboost.
 late_fit_short <- ddml_late(y, D, Z, X,
-                            learners = list(list(fun = ols),
-                                            list(fun = mdl_glmnet),
-                                            list(fun = mdl_xgboost,
+                            learners = list(list(what = ols),
+                                            list(what = mdl_glmnet),
+                                            list(what = mdl_xgboost,
                                                  args = list(nrounds = 100,
                                                              max_depth = 1))),
                             ensemble_type = 'nnls1',
                             shortstack = TRUE,
                             sample_folds = 10,
+                            stratify = TRUE,
                             silent = TRUE)
 summary(late_fit_short)
-#> LATE estimation results: 
-#>  
-#>       Estimate Std. Error t value Pr(>|t|)
-#> nnls1   -0.221      0.187   -1.18    0.236
+#> DDML estimation: Local Average Treatment Effect 
+#> Obs: 5000   Folds: 10  Stacking: short-stack
+#> 
+#>      Estimate Std. Error z value Pr(>|z|)
+#> LATE   -0.221      0.187   -1.18     0.24
 ```
 
 ## Learn More about `ddml`
 
-Check out our articles to learn more:
+Start with `vignette("ddml")`, or browse the online articles on the
+[package website](https://thomaswiemann.com/ddml/):
 
+- `vignette("neyman_orthogonality")` introduces Neyman orthogonality in
+  simple linear regression
 - `vignette("ddml")` is a more detailed introduction to `ddml`
 - `vignette("stacking")` discusses computational benefits of
   short-stacking
+- `vignette("stacking_diagnostics")` shows how to evaluate base learners
+  and perform inference on learner performance
+- `vignette("repeated_resampling")` demonstrates robust inference via
+  repeated cross-fitting
+- `vignette("modelsummary_integration")` illustrates integration with
+  `broom` and `modelsummary`
 - `vignette("new_ml_wrapper")` shows how to write user-provided base
   learners
 - `vignette("sparse")` illustrates support of sparse matrices (see
   `?Matrix`)
-- `vignette("did")` discusses integration with the diff-in-diff package
-  [`did`](https://bcallaway11.github.io/did/)
+- `vignette("did")` covers DiD estimation, aggregation, and inference in
+  staggered adoption designs
 
 For additional applied examples, see our case studies:
 
@@ -135,21 +144,32 @@ clustering](https://docs.doubleml.org/stable/examples/R_double_ml_multiway_clust
 and
 [stacking](https://docs.doubleml.org/stable/examples/R_double_ml_pipeline.html).
 
+## AI Disclosure
+
+Portions of this package's code, documentation, and tests were developed
+with the assistance of AI tools. We reviewed, tested, and edited all
+AI-generated content. All errors are our own.
+
 ## References
 
-Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2024a). “ddml:
-Double/debiased machine learning in Stata.” Stata Journal, 24(1): 3-45.
+Ahrens A, Chernozhukov V, Hansen C B, Kozbur D, Schaffer M E, Wiemann T
+(2026). "An Introduction to Double/Debiased Machine Learning." Journal
+of Economic Literature, 64(4), 1263-1313.
 
-Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2024b). “Model averaging
-and double machine learning.” Journal of Applied Econometrics, 40(3): 249-269.
+Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2024). "ddml:
+Double/debiased machine learning in Stata." Stata Journal, 24(1): 3-45.
 
-Angrist J, Evans W, (1998). “Children and Their Parents’ Labor Supply:
-Evidence from Exogenous Variation in Family Size.” American Economic
+Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2025). "Model averaging
+and double machine learning." Journal of Applied Econometrics, 40(3):
+249-269.
+
+Angrist J, Evans W (1998). "Children and Their Parents' Labor Supply:
+Evidence from Exogenous Variation in Family Size." American Economic
 Review, 88(3), 450-477.
 
 Chernozhukov V, Chetverikov D, Demirer M, Duflo E, Hansen C B, Newey W,
-Robins J (2018). “Double/debiased machine learning for treatment and
-structural parameters.” The Econometrics Journal, 21(1), C1-C68.
+Robins J (2018). "Double/debiased machine learning for treatment and
+structural parameters." The Econometrics Journal, 21(1), C1-C68.
 
-Wolpert D H (1992). “Stacked generalization.” Neural Networks, 5(2),
+Wolpert D H (1992). "Stacked generalization." Neural Networks, 5(2),
 241-259.

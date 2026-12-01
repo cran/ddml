@@ -2,166 +2,240 @@
 % Please edit documentation in R/crosspred.R
 \name{crosspred}
 \alias{crosspred}
-\title{Cross-Predictions using Stacking.}
+\title{Cross-Fitted Predictions Using Stacking}
 \usage{
 crosspred(
   y,
   X,
-  Z = NULL,
   learners,
-  sample_folds = 2,
+  sample_folds = 10,
   ensemble_type = "average",
-  cv_folds = 5,
+  cv_folds = 10,
   custom_ensemble_weights = NULL,
-  compute_insample_predictions = FALSE,
-  compute_predictions_bylearner = FALSE,
+  cluster_variable = seq_len(NROW(y)),
   subsamples = NULL,
+  cv_subsamples = NULL,
   cv_subsamples_list = NULL,
   silent = FALSE,
-  progress = NULL,
-  auxiliary_X = NULL
+  auxiliary_X = NULL,
+  parallel = NULL,
+  loss = stack_loss_mse()
 )
 }
 \arguments{
-\item{y}{The outcome variable.}
+\item{y}{Outcome vector of length \eqn{n} (or an \eqn{n}-row numeric
+matrix for vector-valued losses).}
 
-\item{X}{A (sparse) matrix of predictive variables.}
+\item{X}{A (sparse) matrix of predictive variables with \eqn{n} rows.}
 
-\item{Z}{Optional additional (sparse) matrix of predictive variables.}
-
-\item{learners}{May take one of two forms, depending on whether a single
-learner or stacking with multiple learners is used for estimation of the
-predictor.
-If a single learner is used, \code{learners} is a list with two named
-elements:
-\itemize{
-\item{\code{what} The base learner function. The function must be
-such that it predicts a named input \code{y} using a named input
-\code{X}.}
-\item{\code{args} Optional arguments to be passed to \code{what}.}
-}
-If stacking with multiple learners is used, \code{learners} is a list of
-lists, each containing four named elements:
-\itemize{
-\item{\code{fun} The base learner function. The function must be
-such that it predicts a named input \code{y} using a named input
-\code{X}.}
-\item{\code{args} Optional arguments to be passed to \code{fun}.}
-\item{\code{assign_X} An optional vector of column indices
-corresponding to predictive variables in \code{X} that are passed to
-the base learner.}
-\item{\code{assign_Z} An optional vector of column indices
-corresponding to predictive in \code{Z} that are passed to the
-base learner.}
+\item{learners}{A single learner list with elements \code{what}
+and optional \code{args}, or a list of learner lists, each
+containing:
+\describe{
+\item{\code{what}}{The base learner function. The function
+must be such that it predicts a named input \code{y}
+using a named input \code{X}.}
+\item{\code{args}}{Optional arguments to be passed to
+\code{what}.}
+\item{\code{assign_X}}{An optional vector of column indices
+corresponding to variables in \code{X} that are passed
+to the base learner.}
 }
 Omission of the \code{args} element results in default arguments being
-used in \code{fun}. Omission of \code{assign_X} (and/or \code{assign_Z})
-results in inclusion of all variables in \code{X} (and/or \code{Z}).}
+used in \code{what}. Omission of \code{assign_X}
+results in inclusion of all predictive variables in \code{X}.}
 
 \item{sample_folds}{Number of cross-fitting folds.}
 
-\item{ensemble_type}{Ensemble method to combine base learners into final
-estimate of the conditional expectation functions. Possible values are:
-\itemize{
-\item{\code{"nnls"} Non-negative least squares.}
-\item{\code{"nnls1"} Non-negative least squares with the constraint
-that all weights sum to one.}
-\item{\code{"singlebest"} Select base learner with minimum MSPE.}
-\item{\code{"ols"} Ordinary least squares.}
-\item{\code{"average"} Simple average over base learners.}
+\item{ensemble_type}{Ensemble method to combine base learners into
+final estimate of the conditional expectation functions.
+Possible values are:
+\describe{
+\item{\code{"nnls"}}{Non-negative least squares.}
+\item{\code{"nnls1"}}{Non-negative least squares with the
+constraint that all weights sum to one.}
+\item{\code{"singlebest"}}{Select base learner with minimum
+mean squared prediction error (MSPE, or evaluation loss).}
+\item{\code{"ols"}}{Ordinary least squares.}
+\item{\code{"average"}}{Simple average over base learners.}
 }
 Multiple ensemble types may be passed as a vector of strings.}
 
-\item{cv_folds}{Number of folds used for cross-validation in ensemble
-construction.}
+\item{cv_folds}{Number of folds used for cross-validation.}
 
-\item{custom_ensemble_weights}{A numerical matrix with user-specified
-ensemble weights. Each column corresponds to a custom ensemble
-specification, each row corresponds to a base learner in \code{learners}
-(in chronological order). Optional column names are used to name the
-estimation results corresponding the custom ensemble specification.}
+\item{custom_ensemble_weights}{A numerical matrix with
+user-specified ensemble weights. Each column corresponds to a
+custom ensemble specification, each row corresponds to a base
+learner in \code{learners} (in chronological order). Optional
+column names are used to name the estimation results
+corresponding to the custom ensemble specification.}
 
-\item{compute_insample_predictions}{Indicator equal to 1 if in-sample
-predictions should also be computed.}
-
-\item{compute_predictions_bylearner}{Indicator equal to 1 if in-sample
-predictions should also be computed for each learner (rather than the
-entire ensemble).}
+\item{cluster_variable}{A vector of cluster indices.}
 
 \item{subsamples}{List of vectors with sample indices for cross-fitting.}
 
-\item{cv_subsamples_list}{List of lists, each corresponding to a subsample
+\item{cv_subsamples}{List of lists, each corresponding to a subsample
 containing vectors with subsample indices for cross-validation.}
 
-\item{silent}{Boolean to silence estimation updates.}
+\item{cv_subsamples_list}{Deprecated; use \code{cv_subsamples} instead.}
 
-\item{progress}{String to print before learner and cv fold progress.}
+\item{silent}{Boolean to silence estimation updates.}
 
 \item{auxiliary_X}{An optional list of matrices of length
 \code{sample_folds}, each containing additional observations to calculate
 predictions for.}
+
+\item{parallel}{An optional named list with parallel processing
+options. When \code{NULL} (the default), computation is
+sequential. Supported fields:
+\describe{
+\item{\code{cores}}{Number of cores to use.}
+\item{\code{export}}{Character vector of object names to
+export to parallel workers (for custom learners that
+reference global objects).}
+\item{\code{packages}}{Character vector of additional
+package names to load on workers (for custom learners
+that use packages not imported by \code{ddml}).}
+}}
+
+\item{loss}{A \code{\link{stack_loss}} object specifying the stacking loss.
+Default is \code{\link{stack_loss_mse}()}.}
 }
 \value{
 \code{crosspred} returns a list containing the following components:
 \describe{
-\item{\code{oos_fitted}}{A matrix of out-of-sample predictions,
-each column corresponding to an ensemble type (in chronological
-order).}
-\item{\code{weights}}{An array, providing the weight
-assigned to each base learner (in chronological order) by the
-ensemble procedures.}
-\item{\code{is_fitted}}{When \code{compute_insample_predictions = T}.
-a list of matrices with in-sample predictions by sample fold.}
+\item{\code{cf_fitted}}{An \eqn{n \times E} matrix (or
+\eqn{n \times d \times E} 3D array when predictions have
+dimension \eqn{d > 1}) of out-of-sample predictions across
+the \eqn{E} ensemble specifications.}
+\item{\code{weights}}{An \eqn{M \times E \times K} array giving
+the weight assigned to each of the \eqn{M} base learners
+by each ensemble specification across the \eqn{K}
+cross-fitting folds.}
+\item{\code{mspe}}{A numeric vector of out-of-sample mean
+losses (mean squared prediction errors under default
+\code{loss}) for each base learner, plus each ensemble
+when \eqn{M > 1}.}
+\item{\code{r2}}{A numeric vector of out-of-sample \eqn{R^2}
+values for each base learner and ensemble (see
+\code{\link{crossval}} for the definition; \code{NA} when
+\code{loss} takes negative values).}
+\item{\code{cv_fitted_byfold}}{A list (length \eqn{K}) of inner
+cross-validation prediction matrices or 3D arrays used for
+ensemble weight estimation (\code{NULL} entries when
+\eqn{M = 1}).}
+\item{\code{cv_resid_byfold}}{A list (length \eqn{K}) of inner
+cross-validation residual matrices used for ensemble weight
+estimation (\code{NULL} entries when \eqn{M = 1},
+\eqn{d > 1}, or under a general non-MSE \code{loss}).}
 \item{\code{auxiliary_fitted}}{When \code{auxiliary_X} is not
-\code{NULL}, a list of matrices with additional predictions.}
-\item{\code{oos_fitted_bylearner}}{When
-\code{compute_predictions_bylearner = T}, a matrix of
-out-of-sample predictions, each column corresponding to a base
-learner (in chronological order).}
-\item{\code{is_fitted_bylearner}}{When
-\code{compute_insample_predictions = T} and
-\code{compute_predictions_bylearner = T}, a list of matrices with
-in-sample predictions by sample fold.}
-\item{\code{auxiliary_fitted_bylearner}}{When \code{auxiliary_X} is
-not \code{NULL} and \code{compute_predictions_bylearner = T}, a
-list of matrices with additional predictions for each learner.}
+\code{NULL}, a list of matrices (or 3D arrays when
+\eqn{d > 1}) with additional ensemble predictions.}
+\item{\code{cf_fitted_bylearner}}{An \eqn{n \times M} matrix
+(or \eqn{n \times d \times M} 3D array) of out-of-sample
+predictions for each base learner.}
+\item{\code{cf_loss_bylearner}}{An \eqn{n \times M} matrix of
+per-observation out-of-sample losses for each base
+learner.}
+\item{\code{cf_resid_bylearner}}{An \eqn{n \times M} matrix of
+out-of-sample residuals (\code{y - cf_fitted_bylearner}),
+or \code{NULL} when \eqn{d > 1}.}
+\item{\code{auxiliary_fitted_bylearner}}{When \code{auxiliary_X}
+is not \code{NULL}, a list of matrices (or 3D arrays when
+\eqn{d > 1}) with additional predictions for each base
+learner.}
 }
 }
 \description{
-Cross-predictions using stacking.
+Cross-fitted predictions using stacking.
+}
+\details{
+\code{crosspred} implements cross-fitting combined with
+stacking to estimate \eqn{f_0(X) = \arg\min_f E[L(y, f(X))]}
+(\eqn{f_0(X) = E[y \mid X]} under default squared-error loss, a
+component of the nuisance vector \eqn{\eta_0} in
+\code{\link{ddml-intro}}) from data
+\eqn{\{(y_i, X_i)\}_{i=1}^{n}} under loss \eqn{L} (\code{loss}).
+
+Let \eqn{\{I_k\}_{k=1}^{K}} be a \eqn{K}-fold partition of
+\eqn{\{1, \ldots, n\}} (\code{sample_folds}), with training
+complement \eqn{I_k^c = \{1, \ldots, n\} \setminus I_k}. Given
+\eqn{M} base learners (\code{length(learners)}) producing
+\eqn{d}-dimensional predictions (\eqn{d = 1} for scalar
+outcomes), the procedure operates on each cross-fitting fold
+\eqn{k} in three steps:
+
+\strong{Step 1 (Stacking weights).}
+Partition \eqn{I_k^c} into \eqn{K_{\mathrm{cv}}} inner folds
+\eqn{\{I_{k,v}\}_{v=1}^{K_{\mathrm{cv}}}} (\code{cv_folds}) and
+run \code{\link{crossval}} on \eqn{I_k^c} to obtain inner
+out-of-fold predictions \eqn{\hat{f}_{j,-(k,v)}(X_i)} for
+\eqn{i \in I_{k,v}}. Solve for fold-specific stacking weights
+\eqn{\hat{w}_k = (\hat{w}_{1,k}, \ldots, \hat{w}_{M,k})^\top}
+minimizing \eqn{\vert I_k^c\vert^{-1} \sum_{v=1}^{K_{\mathrm{cv}}}
+    \sum_{i \in I_{k,v}} L(y_i, \sum_{j=1}^{M} w_j
+    \hat{f}_{j,-(k,v)}(X_i))} subject to the constraint selected by
+\code{ensemble_type} (see \code{\link{ensemble_weights}}; under
+default squared-error loss, this minimizes inner cross-validated
+mean squared prediction error, MSPE).
+
+\strong{Step 2 (Fit).}
+Fit each base learner \eqn{j \in \{1, \ldots, M\}} on the full
+training set \eqn{I_k^c}, yielding \eqn{\hat{f}_{j,-k}(\cdot)}.
+
+\strong{Step 3 (Predict).}
+For each \eqn{i \in I_k}, form the cross-fitted ensemble
+prediction
+
+\deqn{\hat{\eta}_{-k}(X_i) = \sum_{j=1}^{M}
+  \hat{w}_{j,k}\,\hat{f}_{j,-k}(X_i).}
+
+When \eqn{E \ge 1} ensemble specifications are requested (via
+\code{ensemble_type} and optional \code{custom_ensemble_weights}),
+Steps 1 and 3 are evaluated for each specification, assembling an
+\eqn{n \times E} matrix (or \eqn{n \times d \times E} 3D array
+when \eqn{d > 1}). Both \eqn{\hat{w}_k} and \eqn{\hat{f}_{j,-k}}
+depend only on \eqn{I_k^c}, excluding observation \eqn{i}.
+
+When a single learner is used (\eqn{M = 1}), no stacking or inner
+cross-validation is performed: the learner is fitted on
+\eqn{I_k^c} and evaluated on \eqn{I_k}.
 }
 \examples{
 # Construct variables from the included Angrist & Evans (1998) data
-y = AE98[, "worked"]
-X = AE98[, c("morekids", "age","agefst","black","hisp","othrace","educ")]
+y <- AE98[, "worked"]
+X <- AE98[, c("morekids", "age","agefst","black","hisp","othrace","educ")]
 
 # Compute cross-predictions using stacking with base learners ols and lasso.
-#     Two stacking approaches are simultaneously computed: Equally
-#     weighted (ensemble_type = "average") and MSPE-minimizing with weights
-#     in the unit simplex (ensemble_type = "nnls1"). Predictions for each
-#     learner are also calculated.
+#     Three stacking approaches are simultaneously computed: equal weights
+#     ("average"), simplex-constrained ("nnls1"), and single-best
+#     ("singlebest"). Predictions for each learner are also calculated.
 crosspred_res <- crosspred(y, X,
-                           learners = list(list(fun = ols),
-                                           list(fun = mdl_glmnet)),
+                           learners = list(list(what = ols),
+                                           list(what = mdl_glmnet)),
                            ensemble_type = c("average",
                                              "nnls1",
                                              "singlebest"),
-                           compute_predictions_bylearner = TRUE,
                            sample_folds = 2,
                            cv_folds = 2,
                            silent = TRUE)
-dim(crosspred_res$oos_fitted) # = length(y) by length(ensemble_type)
-dim(crosspred_res$oos_fitted_bylearner) # = length(y) by length(learners)
+dim(crosspred_res$cf_fitted) # = length(y) by length(ensemble_type)
+dim(crosspred_res$cf_fitted_bylearner) # = length(y) by length(learners)
 }
 \references{
-Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2024). "Model Averaging and
-Double Machine Learning." Journal of Applied Econometrics, 40(3): 249-269.
+Ahrens A, Hansen C B, Schaffer M E, Wiemann T (2025). "Model averaging and
+double machine learning." Journal of Applied Econometrics, 40(3): 249-269.
 
 Wolpert D H (1992). "Stacked generalization." Neural Networks, 5(2), 241-259.
 }
 \seealso{
-Other utilities: 
-\code{\link{crossval}()},
-\code{\link{shortstacking}()}
+Other utilities:
+\code{\link[=crossval]{crossval()}},
+\code{\link[=ddml]{ddml()}},
+\code{\link[=diagnostics]{diagnostics()}},
+\code{\link[=ensemble]{ensemble()}},
+\code{\link[=ensemble_weights]{ensemble_weights()}},
+\code{\link[=shortstacking]{shortstacking()}},
+\code{\link[=stack_loss]{stack_loss()}}
 }
 \concept{utilities}

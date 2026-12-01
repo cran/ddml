@@ -1,4 +1,4 @@
-#' Ordinary least squares.
+#' Ordinary Least Squares
 #'
 #' @family ml_wrapper
 #'
@@ -14,15 +14,17 @@
 #'     \code{ols}. An object of class \code{ols} is a list containing
 #'     the following components:
 #'     \describe{
-#'         \item{\code{coef}}{A vector with the regression coefficents.}
+#'         \item{\code{coef}}{A vector with the regression coefficients.}
 #'         \item{\code{y}, \code{X}, \code{const}, \code{w}}{Pass-through of the
 #'             user-provided arguments. See above.}
 #'     }
 #' @export
 #'
 #' @examples
-#' ols_fit <- ols(rnorm(100), cbind(rnorm(100), rnorm(100)), const = TRUE)
+#' X <- matrix(rnorm(200), 100, 2)
+#' ols_fit <- ols(rnorm(100), X, const = TRUE)
 #' ols_fit$coef
+#' head(predict(ols_fit, newdata = X))
 ols <- function(y, X,
                 const = TRUE,
                 w = NULL) {
@@ -32,26 +34,32 @@ ols <- function(y, X,
   # Data parameters
   calc_wls <- !is.null(w)
 
-  # Compute OLS coefficient
+  # Compute OLS or WLS coefficient
   if (!calc_wls) {
-    XX_inv <- csolve(as.matrix(Matrix::crossprod(X)))
-    coef <- XX_inv %*% Matrix::crossprod(X, y)
-  } else { # Or calculate WLS coefficient whenever weights are specified
-    Xw <- X * w # weight rows
-    XX_inv <- csolve(as.matrix(Matrix::crossprod(Xw, X)))
-    coef <- XX_inv %*% Matrix::crossprod(Xw, y)
+    coef <- csolve(Matrix::crossprod(X), Matrix::crossprod(X, y))
+  } else {
+    Xw <- X * w
+    coef <- csolve(Matrix::crossprod(Xw, X), Matrix::crossprod(Xw, y))
   }#IFELSE
-  # Return estimate
   coef <- as.matrix(coef)
-  try(rownames(coef) <- colnames(X)) # assign coefficient names
+  if (!is.null(colnames(X))) rownames(coef) <- colnames(X)
   output <- list(coef = coef, y = y, X = X,
                  const = const, w = w)
-  class(output) <- "ols" # define S3 class
+  class(output) <- "ols"
   output
 }#OLS
 
 # Complementary methods ========================================================
 
+#' @rdname ols
+#'
+#' @param object A fitted \code{ols} object.
+#' @param newdata A feature matrix for prediction. If \code{NULL},
+#'     returns fitted values from the training data.
+#' @param ... Currently unused.
+#'
+#' @return \code{predict.ols} returns a numeric matrix of predicted values.
+#'
 #' @exportS3Method
 predict.ols <- function(object, newdata = NULL, ...){
   # Obtain datamatrix

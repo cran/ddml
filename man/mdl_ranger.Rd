@@ -2,29 +2,45 @@
 % Please edit documentation in R/ml_wrappers.R
 \name{mdl_ranger}
 \alias{mdl_ranger}
-\title{Wrapper for \code{\link[ranger:ranger]{ranger::ranger()}}.}
+\alias{predict.mdl_ranger}
+\title{Wrapper for ranger::ranger()}
 \usage{
-mdl_ranger(y, X, ...)
+mdl_ranger(y, X, num.threads = 1L, ...)
+
+\method{predict}{mdl_ranger}(object, newdata = NULL, ...)
 }
 \arguments{
 \item{y}{The outcome variable.}
 
 \item{X}{The feature matrix.}
 
-\item{...}{Additional arguments passed to \code{ranger}. See
-\code{\link[ranger:ranger]{ranger::ranger()}} for a complete list of arguments.}
+\item{num.threads}{Number of threads used for tree growing. Default
+\code{1L}.}
+
+\item{...}{Additional arguments passed to \code{\link[ranger:ranger]{ranger::ranger()}} or
+\code{\link[ranger:predict.ranger]{predict.ranger}}.}
+
+\item{object}{A fitted \code{mdl_ranger} object.}
+
+\item{newdata}{A feature matrix for prediction.}
 }
 \value{
-\code{mdl_ranger} returns an object of S3 class \code{ranger} as a
-simple mask of the return object of \code{\link[ranger:ranger]{ranger::ranger()}}.
+\code{mdl_ranger} returns an object of S3 class \code{mdl_ranger} as
+a simple mask of the return object of \code{\link[ranger:ranger]{ranger::ranger()}}.
+
+\code{predict.mdl_ranger} returns a numeric vector of predicted
+values (probabilities for probability forests, point predictions for
+regression forests).
 }
 \description{
 Simple wrapper for \code{\link[ranger:ranger]{ranger::ranger()}}. Supports regression
 (default) and probability forests (set \code{probability = TRUE}).
 }
 \examples{
-ranger_fit <- mdl_ranger(rnorm(100), matrix(rnorm(1000), 100, 10))
+X <- matrix(rnorm(1000), 100, 10)
+ranger_fit <- mdl_ranger(rnorm(100), X)
 class(ranger_fit)
+head(predict(ranger_fit, newdata = X))
 }
 \references{
 Wright M N, Ziegler A (2017). "ranger: A fast implementation of random
@@ -34,10 +50,11 @@ Software 77(1), 1-17.
 \seealso{
 \code{\link[ranger:ranger]{ranger::ranger()}}
 
-Other ml_wrapper: 
-\code{\link{mdl_glm}()},
-\code{\link{mdl_glmnet}()},
-\code{\link{mdl_xgboost}()},
-\code{\link{ols}()}
+Other ml_wrapper:
+\code{\link[=mdl_bigGlm]{mdl_bigGlm()}},
+\code{\link[=mdl_glm]{mdl_glm()}},
+\code{\link[=mdl_glmnet]{mdl_glmnet()}},
+\code{\link[=mdl_xgboost]{mdl_xgboost()}},
+\code{\link[=ols]{ols()}}
 }
 \concept{ml_wrapper}
